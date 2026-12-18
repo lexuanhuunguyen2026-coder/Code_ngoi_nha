@@ -1,0 +1,1275 @@
+<!DOCTYPE html>
+<html lang="vi">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no">
+    <title>TRẠM SẠC KỸ SƯ • WWTP-02 3D DCS</title>
+    <!-- Tailwind CSS -->
+    <script src="https://cdn.tailwindcss.com"></script>
+    <!-- Three.js & OrbitControls -->
+    <script src="https://cdnjs.cloudflare.com/ajax/libs/three.js/r128/three.min.js"></script>
+    <script src="https://cdn.jsdelivr.net/npm/three@0.128.0/examples/js/controls/OrbitControls.js"></script>
+    <!-- Google Fonts: Inter & JetBrains Mono -->
+    <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&family=JetBrains+Mono:wght@400;600;700&display=swap" rel="stylesheet">
+    <style>
+        * { box-sizing: border-box; user-select: none; -webkit-tap-highlight-color: transparent; }
+        body {
+            margin: 0;
+            overflow: hidden;
+            background-color: #0b1120;
+            font-family: 'Inter', sans-serif;
+            color: #e2e8f0;
+        }
+        .font-mono-tech { font-family: 'JetBrains Mono', monospace; }
+
+        /* Glassmorphism Panels */
+        .glass-panel {
+            background: rgba(15, 23, 42, 0.78);
+            backdrop-filter: blur(14px);
+            -webkit-backdrop-filter: blur(14px);
+            border: 1px solid rgba(56, 189, 248, 0.22);
+            box-shadow: 0 8px 32px rgba(0, 0, 0, 0.45);
+        }
+
+        /* Floating 3D Labels */
+        #labels-container {
+            position: absolute;
+            top: 0; left: 0; width: 100%; height: 100%;
+            pointer-events: none;
+            overflow: hidden;
+            z-index: 10;
+        }
+        .label-3d {
+            position: absolute;
+            transform: translate(-50%, -100%);
+            pointer-events: auto;
+            cursor: pointer;
+            transition: transform 0.15s ease, opacity 0.2s ease, border-color 0.2s ease;
+            white-space: nowrap;
+        }
+        .label-3d:hover {
+            transform: translate(-50%, -108%) scale(1.06);
+            z-index: 30;
+        }
+        .label-badge {
+            display: flex;
+            align-items: center;
+            gap: 6px;
+            padding: 4px 10px 4px 4px;
+            border-radius: 9999px;
+            background: rgba(15, 23, 42, 0.88);
+            border: 1px solid rgba(56, 189, 248, 0.45);
+            box-shadow: 0 4px 16px rgba(0, 0, 0, 0.6);
+            font-size: 11px;
+            font-weight: 600;
+            color: #f1f5f9;
+        }
+        .label-3d.active .label-badge {
+            border-color: #38bdf8;
+            background: rgba(2, 132, 199, 0.9);
+            box-shadow: 0 0 18px rgba(56, 189, 248, 0.6);
+        }
+        .label-num {
+            width: 20px; height: 20px;
+            border-radius: 9999px;
+            display: flex; align-items: center; justify-content: center;
+            font-family: 'JetBrains Mono', monospace;
+            font-size: 10px;
+            font-weight: 700;
+            color: #0f172a;
+        }
+        .status-dot {
+            width: 7px; height: 7px;
+            border-radius: 9999px;
+            display: inline-block;
+        }
+        .status-online { background: #10b981; box-shadow: 0 0 8px #10b981; }
+        .status-warn { background: #f59e0b; box-shadow: 0 0 8px #f59e0b; }
+
+        /* Custom Scrollbar for DCS Panel */
+        ::-webkit-scrollbar { width: 5px; height: 5px; }
+        ::-webkit-scrollbar-track { background: rgba(15, 23, 42, 0.4); }
+        ::-webkit-scrollbar-thumb { background: rgba(56, 189, 248, 0.35); border-radius: 4px; }
+        ::-webkit-scrollbar-thumb:hover { background: rgba(56, 189, 248, 0.6); }
+
+        /* Toggle Switch */
+        .dcs-toggle {
+            position: relative;
+            width: 42px; height: 22px;
+            background: #334155;
+            border-radius: 9999px;
+            cursor: pointer;
+            transition: background 0.25s;
+        }
+        .dcs-toggle.on { background: #0ea5e9; box-shadow: 0 0 10px rgba(14, 165, 233, 0.5); }
+        .dcs-toggle::after {
+            content: '';
+            position: absolute;
+            top: 3px; left: 3px;
+            width: 16px; height: 16px;
+            border-radius: 9999px;
+            background: #f8fafc;
+            transition: transform 0.25s;
+        }
+        .dcs-toggle.on::after { transform: translateX(20px); }
+
+        /* Loading Overlay */
+        #loading-screen {
+            position: fixed; inset: 0;
+            background: #0b1120;
+            display: flex; flex-direction: column;
+            align-items: center; justify-content: center;
+            z-index: 100;
+            transition: opacity 0.6s ease;
+        }
+        .pulse-ring {
+            width: 56px; height: 56px;
+            border-radius: 50%;
+            border: 3px solid rgba(56, 189, 248, 0.2);
+            border-top-color: #38bdf8;
+            animation: spin 1s linear infinite;
+        }
+        @keyframes spin { to { transform: rotate(360deg); } }
+
+        /* Canvas container */
+        #canvas-container {
+            position: fixed; inset: 0;
+            width: 100%; height: 100%;
+            z-index: 1;
+        }
+    </style>
+</head>
+<body>
+    <!-- Loading Screen -->
+    <div id="loading-screen">
+        <div class="pulse-ring mb-4"></div>
+        <div class="font-mono-tech text-sky-400 text-sm tracking-widest uppercase">Đang khởi tạo WWTP-02 3D DCS...</div>
+        <div class="text-slate-400 text-xs mt-1">Tải mô hình 8 phân khu & hệ thống đường ống động</div>
+    </div>
+
+    <!-- 3D WebGL Canvas -->
+    <div id="canvas-container"></div>
+
+    <!-- Floating 3D HTML Labels -->
+    <div id="labels-container"></div>
+
+    <!-- Top Navigation Bar -->
+    <header class="fixed top-3 left-3 right-3 z-20 flex flex-wrap items-center justify-between gap-2 pointer-events-none">
+        <!-- Brand & Status -->
+        <div class="glass-panel rounded-xl px-3.5 py-2 flex items-center gap-3 pointer-events-auto">
+            <div class="w-8 h-8 rounded-lg bg-gradient-to-br from-sky-400 to-blue-600 flex items-center justify-center shadow-lg shadow-sky-500/20">
+                <svg class="w-5 h-5 text-white" fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24">
+                    <path stroke-linecap="round" stroke-linejoin="round" d="M19.428 15.428a2 2 0 00-1.022-.547l-2.387-.477a6 6 0 00-3.86.517l-.318.158a6 6 0 01-3.86.517L6.05 15.21a2 2 0 00-1.806.547M8 4h8l-1 1v5.172a2 2 0 00.586 1.414l5 5c1.26 1.26.367 3.414-1.415 3.414H4.828c-1.782 0-2.674-2.154-1.414-3.414l5-5A2 2 0 009 10.172V5L8 4z"/>
+                </svg>
+            </div>
+            <div>
+                <div class="text-xs sm:text-sm font-bold tracking-wide text-white flex items-center gap-2">
+                    TRẠM SẠC KỸ SƯ
+                    <span class="hidden sm:inline-block text-[10px] font-mono-tech px-1.5 py-0.5 rounded bg-sky-500/20 text-sky-300 border border-sky-400/30">WWTP-02</span>
+                </div>
+                <div class="flex items-center gap-2 text-[10px] text-slate-300 font-mono-tech">
+                    <span class="flex items-center gap-1"><span class="status-dot status-online"></span> DCS ONLINE</span>
+                    <span class="text-slate-500">|</span>
+                    <span id="live-clock">--:--:--</span>
+                </div>
+            </div>
+        </div>
+
+        <!-- Quick Controls -->
+        <div class="glass-panel rounded-xl px-2 py-1.5 flex items-center gap-1.5 pointer-events-auto">
+            <button id="btn-overview" class="px-2.5 py-1.5 rounded-lg text-xs font-medium bg-sky-500/20 hover:bg-sky-500/40 text-sky-200 border border-sky-400/30 transition flex items-center gap-1.5">
+                <svg class="w-3.5 h-3.5" fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" d="M3 12l2-2m0 0l7-7 7 7M5 10v10a1 1 0 001 1h3m10-11l2 2m-2-2v10a1 1 0 01-1 1h-3m-6 0a1 1 0 001-1v-4a1 1 0 011-1h2a1 1 0 011 1v4a1 1 0 001 1m-6 0h6"/></svg>
+                <span class="hidden sm:inline">Toàn cảnh</span>
+            </button>
+            <button id="btn-labels" class="px-2.5 py-1.5 rounded-lg text-xs font-medium bg-slate-700/60 hover:bg-slate-600/80 text-slate-200 border border-slate-500/30 transition flex items-center gap-1.5">
+                <svg class="w-3.5 h-3.5" fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" d="M7 7h.01M7 3h5c.512 0 1.024.195 1.414.586l7 7a2 2 0 010 2.828l-7 7a2 2 0 01-2.828 0l-7-7A1.994 1.994 0 013 12V7a4 4 0 014-4z"/></svg>
+                <span class="hidden sm:inline">Nhãn 3D</span>
+            </button>
+            <button id="btn-xray" class="px-2.5 py-1.5 rounded-lg text-xs font-medium bg-slate-700/60 hover:bg-slate-600/80 text-slate-200 border border-slate-500/30 transition flex items-center gap-1.5">
+                <svg class="w-3.5 h-3.5" fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" d="M15 12a3 3 0 11-6 0 3 3 0 016 0z"/><path stroke-linecap="round" stroke-linejoin="round" d="M2.458 12C3.732 7.943 7.523 5 12 5c4.478 0 8.268 2.943 9.542 7-1.274 4.057-5.064 7-9.542 7-4.477 0-8.268-2.943-9.542-7z"/></svg>
+                <span class="hidden sm:inline">X-Ray</span>
+            </button>
+            <button id="btn-toggle-panel" class="px-2.5 py-1.5 rounded-lg text-xs font-medium bg-slate-700/60 hover:bg-slate-600/80 text-slate-200 border border-slate-500/30 transition flex items-center gap-1">
+                <svg class="w-3.5 h-3.5" fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" d="M4 6h16M4 12h16M4 18h7"/></svg>
+                <span class="hidden md:inline">DCS</span>
+            </button>
+        </div>
+    </header>
+
+    <!-- Inspect Mode Back Button (Visible when zoomed into a unit) -->
+    <div id="inspect-banner" class="fixed top-20 left-3 z-20 hidden">
+        <button id="btn-exit-inspect" class="glass-panel px-3.5 py-2 rounded-xl flex items-center gap-2 text-xs font-semibold text-amber-300 border-amber-400/40 hover:bg-amber-500/20 transition shadow-lg">
+            <svg class="w-4 h-4" fill="none" stroke="currentColor" stroke-width="2.5" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" d="M10 19l-7-7m0 0l7-7m-7 7h18"/></svg>
+            <span>Quay lại toàn cảnh (Esc)</span>
+        </button>
+    </div>
+
+    <!-- Right DCS Data & Control Panel -->
+    <aside id="dcs-panel" class="fixed top-20 right-3 bottom-20 w-72 sm:w-80 glass-panel rounded-2xl z-20 flex flex-col overflow-hidden transition-transform duration-300 ease-out">
+        <!-- Panel Header -->
+        <div class="px-4 py-3 border-b border-slate-700/60 flex items-center justify-between bg-slate-900/40">
+            <div>
+                <div class="text-[10px] font-mono-tech uppercase tracking-wider text-sky-400">Hệ thống giám sát DCS</div>
+                <h2 id="panel-title" class="text-sm font-bold text-white">Tổng quan Nhà máy</h2>
+            </div>
+            <span id="panel-badge" class="text-[10px] font-mono-tech px-2 py-0.5 rounded-full bg-emerald-500/20 text-emerald-300 border border-emerald-400/30">AUTO</span>
+        </div>
+
+        <!-- Panel Scrollable Body -->
+        <div class="p-3.5 overflow-y-auto flex-1 space-y-4">
+            <!-- Plant Overview KPIs -->
+            <div id="overview-section" class="space-y-3">
+                <div class="grid grid-cols-2 gap-2">
+                    <div class="bg-slate-900/60 border border-slate-700/60 rounded-xl p-2.5">
+                        <div class="text-[10px] text-slate-400 uppercase">Lưu lượng vào</div>
+                        <div class="font-mono-tech text-base font-bold text-sky-300 mt-0.5"><span id="kpi-flow">482</span> <span class="text-[10px] font-normal text-slate-400">m³/h</span></div>
+                    </div>
+                    <div class="bg-slate-900/60 border border-slate-700/60 rounded-xl p-2.5">
+                        <div class="text-[10px] text-slate-400 uppercase">Hiệu suất XL</div>
+                        <div class="font-mono-tech text-base font-bold text-emerald-400 mt-0.5"><span id="kpi-eff">96.4</span> <span class="text-[10px] font-normal text-slate-400">%</span></div>
+                    </div>
+                    <div class="bg-slate-900/60 border border-slate-700/60 rounded-xl p-2.5">
+                        <div class="text-[10px] text-slate-400 uppercase">pH / DO (mg/L)</div>
+                        <div class="font-mono-tech text-sm font-bold text-cyan-300 mt-0.5"><span id="kpi-ph">7.12</span> / <span id="kpi-do">2.45</span></div>
+                    </div>
+                    <div class="bg-slate-900/60 border border-slate-700/60 rounded-xl p-2.5">
+                        <div class="text-[10px] text-slate-400 uppercase">COD / TSS (mg/L)</div>
+                        <div class="font-mono-tech text-sm font-bold text-amber-300 mt-0.5"><span id="kpi-cod">34</span> / <span id="kpi-tss">12</span></div>
+                    </div>
+                    <div class="col-span-2 bg-slate-900/60 border border-slate-700/60 rounded-xl p-2.5 flex items-center justify-between">
+                        <div>
+                            <div class="text-[10px] text-slate-400 uppercase">Tổng công suất điện tiêu thụ</div>
+                            <div class="font-mono-tech text-base font-bold text-purple-300"><span id="kpi-power">148.6</span> <span class="text-[10px] font-normal text-slate-400">kW</span></div>
+                        </div>
+                        <div class="text-right text-[10px] text-emerald-400 font-mono-tech">ỔN ĐỊNH<br>cosφ 0.94</div>
+                    </div>
+                </div>
+
+                <!-- Real-time Trend Chart -->
+                <div class="bg-slate-900/60 border border-slate-700/60 rounded-xl p-2.5">
+                    <div class="flex items-center justify-between mb-1.5">
+                        <span class="text-[10px] text-slate-400 uppercase font-semibold">Biểu đồ xu hướng (pH & DO)</span>
+                        <span class="flex items-center gap-2 text-[9px] font-mono-tech">
+                            <span class="text-sky-400">● Lưu lượng</span>
+                            <span class="text-emerald-400">● DO</span>
+                        </span>
+                    </div>
+                    <canvas id="trend-chart" class="w-full h-24 rounded-lg bg-slate-950/60"></canvas>
+                </div>
+
+                <div class="text-[11px] text-slate-400 bg-sky-500/10 border border-sky-400/20 rounded-xl p-2.5 leading-relaxed">
+                    💡 <strong class="text-sky-300">Mẹo:</strong> Nhấp trực tiếp vào bất kỳ tòa nhà/bể nào trong mô hình 3D (hoặc chọn số 1–8 bên dưới) để bay vào trong xem thiết bị hoạt động!
+                </div>
+            </div>
+
+            <!-- Selected Unit Detail Section -->
+            <div id="unit-detail-section" class="hidden space-y-3">
+                <p id="unit-desc" class="text-xs text-slate-300 leading-relaxed bg-slate-900/50 p-2.5 rounded-xl border border-slate-700/50"></p>
+                
+                <!-- Cutaway toggle hint -->
+                <div class="flex items-center justify-between bg-sky-500/10 border border-sky-400/25 rounded-xl px-3 py-2">
+                    <span class="text-[11px] text-sky-200 font-medium">Mở nắp / Xem bên trong</span>
+                    <div id="toggle-cutaway" class="dcs-toggle on"></div>
+                </div>
+
+                <!-- Dynamic Unit Metrics -->
+                <div>
+                    <div class="text-[10px] font-mono-tech uppercase text-slate-400 mb-1.5">Thông số vận hành</div>
+                    <div id="unit-metrics" class="grid grid-cols-2 gap-2"></div>
+                </div>
+
+                <!-- Dynamic Equipment Controls -->
+                <div>
+                    <div class="text-[10px] font-mono-tech uppercase text-slate-400 mb-1.5">Điều khiển thiết bị trực tiếp</div>
+                    <div id="unit-controls" class="space-y-2"></div>
+                </div>
+            </div>
+
+            <!-- System Log -->
+            <div class="border-t border-slate-700/60 pt-3">
+                <div class="text-[10px] font-mono-tech uppercase text-slate-400 mb-1.5">Nhật ký DCS</div>
+                <div id="dcs-log" class="space-y-1 text-[10px] font-mono-tech text-slate-300 max-h-24 overflow-y-auto">
+                    <div class="text-emerald-400">[15:25:01] Hệ thống WWTP-02 sẵn sàng.</div>
+                </div>
+            </div>
+        </div>
+    </aside>
+
+    <!-- Bottom Quick Navigation Dock -->
+    <nav class="fixed bottom-3 left-1/2 -translate-x-1/2 z-20 max-w-[96vw]">
+        <div class="glass-panel rounded-2xl px-2 py-1.5 flex items-center gap-1 overflow-x-auto">
+            <!-- Buttons 1-8 injected by JS -->
+            <div id="bottom-dock" class="flex items-center gap-1"></div>
+        </div>
+    </nav>
+
+    <script>
+        // ==========================================
+        // 1. DATA & STATE CONFIGURATION (8 ZONES)
+        // ==========================================
+        const ZONES = [
+            {
+                id: 'intake', num: 1, name: 'Trạm Bơm & Rác', short: 'Bơm & Rác',
+                color: '#f59e0b', pos: [-26, 0, -14], camPos: [-36, 15, -2], target: [-26, 2.5, -14],
+                status: 'online',
+                desc: 'Tiếp nhận nước thải thô từ khu công nghiệp qua song chắn rác tự động và cụm 2 bơm chìm nâng mức nước.',
+                metrics: [
+                    { label: 'Mức nước bể', val: '2.4 m', key: 'level' },
+                    { label: 'Lưu lượng bơm', val: '482 m³/h', key: 'flow' },
+                    { label: 'Áp suất đẩy', val: '1.8 bar', key: 'press' },
+                    { label: 'Chênh áp rác', val: '12 cm', key: 'diff' }
+                ],
+                controls: [
+                    { id: 'intake_pump1', label: 'Bơm tiếp nhận #1', state: true },
+                    { id: 'intake_screen', label: 'Song chắn rác tự động', state: true }
+                ]
+            },
+            {
+                id: 'aeration', num: 2, name: 'Bể Sinh học Hiếu khí', short: 'Sinh học',
+                color: '#06b6d4', pos: [-8, 0, -12], camPos: [-8, 16, 4], target: [-8, 2.2, -12],
+                status: 'online',
+                desc: 'Xử lý BOD/COD và nitrat hóa bằng bùn hoạt tính hiếu khí. Hệ thống đĩa thổi khí cung cấp oxy liên tục (bọt khí động).',
+                metrics: [
+                    { label: 'Oxy hòa tan (DO)', val: '2.45 mg/L', key: 'do' },
+                    { label: 'Nồng độ bùn MLSS', val: '3,420 mg/L', key: 'mlss' },
+                    { label: 'Nhiệt độ nước', val: '28.5 °C', key: 'temp' },
+                    { label: 'pH bể', val: '7.12', key: 'ph' }
+                ],
+                controls: [
+                    { id: 'aer_blower', label: 'Máy thổi khí (Bọt khí)', state: true },
+                    { id: 'aer_mixer', label: 'Máy khuấy chìm', state: true }
+                ]
+            },
+            {
+                id: 'clarifier', num: 3, name: 'Bể Lắng Thứ cấp', short: 'Bể Lắng',
+                color: '#8b5cf6', pos: [12, 0, -12], camPos: [12, 16, 4], target: [12, 2.2, -12],
+                status: 'online',
+                desc: 'Tách bùn hoạt tính ra khỏi nước sạch bằng trọng lực. Cầu gạt bùn quay tự động thu gom bùn về hố trung tâm.',
+                metrics: [
+                    { label: 'Tốc độ cầu gạt', val: '0.8 rpm', key: 'rpm' },
+                    { label: 'Độ đục đầu ra', val: '4.2 NTU', key: 'turb' },
+                    { label: 'Mức lớp bùn', val: '0.65 m', key: 'sludge' },
+                    { label: 'SV30', val: '240 mL/L', key: 'sv30' }
+                ],
+                controls: [
+                    { id: 'clar_bridge', label: 'Cầu quay gạt bùn', state: true },
+                    { id: 'clar_ras', label: 'Bơm tuần hoàn bùn RAS', state: true }
+                ]
+            },
+            {
+                id: 'uv', num: 4, name: 'Khử trùng UV & Clo', short: 'Khử trùng UV',
+                color: '#3b82f6', pos: [28, 0, -12], camPos: [38, 12, -1], target: [28, 2.5, -12],
+                status: 'online',
+                desc: 'Diệt khuẩn nước sau lắng bằng dàn đèn cực tím UV cường độ cao kết hợp định lượng hóa chất khử trùng Clo.',
+                metrics: [
+                    { label: 'Cường độ đèn UV', val: '92 %', key: 'uv' },
+                    { label: 'Clo dư đầu ra', val: '0.4 mg/L', key: 'cl' },
+                    { label: 'Thời gian lưu', val: '18 phút', key: 'hrt' },
+                    { label: 'Nhiệt độ tủ UV', val: '38 °C', key: 'temp' }
+                ],
+                controls: [
+                    { id: 'uv_lamps', label: 'Dàn đèn khử trùng UV', state: true },
+                    { id: 'uv_dosing', label: 'Bơm định lượng Clo', state: true }
+                ]
+            },
+            {
+                id: 'dcs', num: 5, name: 'Nhà Điều hành DCS', short: 'Nhà DCS',
+                color: '#10b981', pos: [-18, 0, 10], camPos: [-18, 11, 24], target: [-18, 3.2, 10],
+                status: 'online',
+                desc: 'Trung tâm chỉ huy 2 tầng với tường kính quan sát, bàn điều khiển SCADA, màn hình LED giám sát toàn nhà máy.',
+                metrics: [
+                    { label: 'Nhiệt độ phòng', val: '22.4 °C', key: 'temp' },
+                    { label: 'Độ ẩm', val: '52 %', key: 'hum' },
+                    { label: 'PLC kết nối', val: '12/12 OK', key: 'plc' },
+                    { label: 'UPS dự phòng', val: '100 %', key: 'ups' }
+                ],
+                controls: [
+                    { id: 'dcs_screens', label: 'Màn hình LED trung tâm', state: true },
+                    { id: 'dcs_lights', label: 'Đèn chiếu sáng phòng', state: true }
+                ]
+            },
+            {
+                id: 'sludge', num: 6, name: 'Xử lý & Ép bùn', short: 'Ép bùn',
+                color: '#d97706', pos: [4, 0, 12], camPos: [4, 14, 27], target: [4, 3.2, 12],
+                status: 'warn',
+                desc: 'Bồn nén bùn hình trụ đứng (Thickener) kết hợp nhà xưởng máy ép bùn băng tải tách nước.',
+                metrics: [
+                    { label: 'Độ ẩm bùn bánh', val: '76 %', key: 'moist' },
+                    { label: 'Mức silo bùn', val: '78 %', key: 'silo' },
+                    { label: 'Lượng polymer', val: '2.1 L/h', key: 'poly' },
+                    { label: 'Cảnh báo', val: 'Sắp đầy', key: 'warn' }
+                ],
+                controls: [
+                    { id: 'sludge_press', label: 'Máy ép bùn băng tải', state: true },
+                    { id: 'sludge_stir', label: 'Cánh khuấy bồn nén', state: true }
+                ]
+            },
+            {
+                id: 'power', num: 7, name: 'Trạm Biến áp & Điện', short: 'Trạm điện',
+                color: '#ef4444', pos: [-29, 0, 10], camPos: [-39, 10, 20], target: [-29, 2.5, 10],
+                status: 'online',
+                desc: 'Trạm biến áp 22kV/0.4kV cung cấp nguồn điện ổn định cho toàn tổ hợp nhà máy cùng hệ thống tủ phân phối MSB.',
+                metrics: [
+                    { label: 'Điện áp lưới', val: '382 V', key: 'volt' },
+                    { label: 'Dòng điện tải', val: '226 A', key: 'amp' },
+                    { label: 'Tần số', val: '50.0 Hz', key: 'freq' },
+                    { label: 'Nhiệt độ MBA', val: '54 °C', key: 'temp' }
+                ],
+                controls: [
+                    { id: 'pwr_fan', label: 'Quạt làm mát MBA', state: true },
+                    { id: 'pwr_lights', label: 'Đèn cảnh báo hàng rào', state: true }
+                ]
+            },
+            {
+                id: 'treated', num: 8, name: 'Bồn Nước tái sử dụng', short: 'Nước sạch',
+                color: '#0ea5e9', pos: [26, 0, 12], camPos: [36, 14, 26], target: [26, 3.0, 12],
+                status: 'online',
+                desc: 'Cụm bồn thép không gỉ cỡ lớn lưu trữ nước sau khử trùng đạt chuẩn QCVN, phục vụ tưới cây và tái sử dụng.',
+                metrics: [
+                    { label: 'Mức nước bồn #1', val: '82 %', key: 't1' },
+                    { label: 'Mức nước bồn #2', val: '74 %', key: 't2' },
+                    { label: 'Áp suất cấp', val: '3.2 bar', key: 'press' },
+                    { label: 'Chất lượng', val: 'Cột A', key: 'grade' }
+                ],
+                controls: [
+                    { id: 'tr_pump', label: 'Bơm tăng áp cấp nước', state: true },
+                    { id: 'tr_valve', label: 'Van xả tái sử dụng', state: true }
+                ]
+            }
+        ];
+
+        // Global device states
+        const deviceState = {};
+        ZONES.forEach(z => z.controls.forEach(c => deviceState[c.id] = c.state));
+
+        let activeZoneId = null;
+        let showLabels = true;
+        let xrayMode = false;
+        let cutawayEnabled = true;
+
+        // ==========================================
+        // 2. THREE.JS SCENE SETUP
+        // ==========================================
+        const container = document.getElementById('canvas-container');
+        const scene = new THREE.Scene();
+        scene.background = new THREE.Color(0x0b1120);
+        scene.fog = new THREE.FogExp2(0x0b1120, 0.0085);
+
+        const camera = new THREE.PerspectiveCamera(42, window.innerWidth / window.innerHeight, 0.5, 300);
+        const OVERVIEW_CAM = { pos: new THREE.Vector3(0, 46, 56), target: new THREE.Vector3(0, 0, 0) };
+        camera.position.copy(OVERVIEW_CAM.pos);
+
+        const renderer = new THREE.WebGLRenderer({ antialias: true, powerPreference: 'high-performance' });
+        renderer.setSize(window.innerWidth, window.innerHeight);
+        renderer.setPixelRatio(Math.min(window.devicePixelRatio, 2));
+        renderer.shadowMap.enabled = true;
+        renderer.shadowMap.type = THREE.PCFSoftShadowMap;
+        renderer.toneMapping = THREE.ACESFilmicToneMapping;
+        renderer.toneMappingExposure = 1.15;
+        container.appendChild(renderer.domElement);
+
+        const controls = new THREE.OrbitControls(camera, renderer.domElement);
+        controls.enableDamping = true;
+        controls.dampingFactor = 0.06;
+        controls.maxPolarAngle = Math.PI / 2 - 0.06;
+        controls.minDistance = 8;
+        controls.maxDistance = 120;
+        controls.target.copy(OVERVIEW_CAM.target);
+
+        // Lighting
+        const hemiLight = new THREE.HemisphereLight(0xdbeafe, 0x0f172a, 0.85);
+        scene.add(hemiLight);
+
+        const dirLight = new THREE.DirectionalLight(0xffffff, 1.35);
+        dirLight.position.set(35, 55, 30);
+        dirLight.castShadow = true;
+        dirLight.shadow.mapSize.width = 2048;
+        dirLight.shadow.mapSize.height = 2048;
+        dirLight.shadow.camera.left = -50;
+        dirLight.shadow.camera.right = 50;
+        dirLight.shadow.camera.top = 50;
+        dirLight.shadow.camera.bottom = -50;
+        dirLight.shadow.bias = -0.0005;
+        scene.add(dirLight);
+
+        const rimLight = new THREE.DirectionalLight(0x38bdf8, 0.55);
+        rimLight.position.set(-40, 20, -35);
+        scene.add(rimLight);
+
+        // Ground Blueprint Platform
+        const groundGeo = new THREE.BoxGeometry(88, 1.2, 50);
+        const groundMat = new THREE.MeshStandardMaterial({ color: 0x162033, roughness: 0.88, metalness: 0.15 });
+        const ground = new THREE.Mesh(groundGeo, groundMat);
+        ground.position.y = -0.6;
+        ground.receiveShadow = true;
+        scene.add(ground);
+
+        // Technical Grid Helper
+        const grid = new THREE.GridHelper(86, 43, 0x38bdf8, 0x1e293b);
+        grid.position.y = 0.02;
+        grid.material.opacity = 0.35;
+        grid.material.transparent = true;
+        scene.add(grid);
+
+        // Subtle Roads / Walkways on Ground
+        const roadMat = new THREE.MeshStandardMaterial({ color: 0x1e293b, roughness: 0.9 });
+        const road1 = new THREE.Mesh(new THREE.BoxGeometry(80, 0.05, 5), roadMat);
+        road1.position.set(0, 0.025, 0);
+        road1.receiveShadow = true;
+        scene.add(road1);
+
+        // Containers for interactive meshes, roofs (for cutaway), and animated objects
+        const zoneGroups = {};
+        const zoneHitboxes = [];
+        const roofMeshes = {}; // zoneId -> array of meshes to fade on cutaway
+        const allShellMeshes = []; // for global X-Ray
+        const flowParticles = [];
+        let bubbleSystem, bubblePositions, bubbleVelocities;
+        let clarifierBridge;
+        let uvLightGroup;
+        let dcsScreenMesh;
+        let sludgeMixer;
+        let intakeSpinner;
+        let powerBeacon;
+
+        // Shared Materials
+        const concreteMat = new THREE.MeshStandardMaterial({ color: 0x64748b, roughness: 0.85, metalness: 0.1 });
+        const darkMetalMat = new THREE.MeshStandardMaterial({ color: 0x334155, roughness: 0.45, metalness: 0.65 });
+        const steelMat = new THREE.MeshStandardMaterial({ color: 0xcbd5e1, roughness: 0.25, metalness: 0.85 });
+        const glassMat = new THREE.MeshStandardMaterial({ color: 0x38bdf8, transparent: true, opacity: 0.35, roughness: 0.1, metalness: 0.2 });
+
+        function registerRoof(zoneId, mesh) {
+            if (!roofMeshes[zoneId]) roofMeshes[zoneId] = [];
+            roofMeshes[zoneId].push(mesh);
+            allShellMeshes.push(mesh);
+            mesh.userData.origOpacity = mesh.material.opacity !== undefined ? mesh.material.opacity : 1;
+            mesh.userData.origTransparent = mesh.material.transparent;
+        }
+
+        function createZoneGroup(zone) {
+            const g = new THREE.Group();
+            g.position.set(zone.pos[0], zone.pos[1], zone.pos[2]);
+            g.userData.zoneId = zone.id;
+            scene.add(g);
+            zoneGroups[zone.id] = g;
+            return g;
+        }
+
+        function addHitbox(group, zoneId, w, h, d, y = h / 2) {
+            const hb = new THREE.Mesh(
+                new THREE.BoxGeometry(w, h, d),
+                new THREE.MeshBasicMaterial({ visible: false })
+            );
+            hb.position.y = y;
+            hb.userData.zoneId = zoneId;
+            group.add(hb);
+            zoneHitboxes.push(hb);
+        }
+
+        // ==========================================
+        // 3. BUILD 8 DETAILED INDUSTRIAL ZONES
+        // ==========================================
+
+        // --- ZONE 1: Trạm Bơm & Song chắn rác ---
+        (function buildIntake() {
+            const g = createZoneGroup(ZONES[0]);
+            // Concrete Basin
+            const base = new THREE.Mesh(new THREE.BoxGeometry(10, 2.2, 8), concreteMat);
+            base.position.y = 1.1; base.castShadow = true; base.receiveShadow = true;
+            g.add(base);
+            // Raw water
+            const water = new THREE.Mesh(
+                new THREE.BoxGeometry(8.8, 0.2, 6.8),
+                new THREE.MeshStandardMaterial({ color: 0x78552b, roughness: 0.3, metalness: 0.1 })
+            );
+            water.position.y = 2.15;
+            g.add(water);
+            // Inside Pumps & Screen (Visible in Cutaway)
+            for (let i = -1; i <= 1; i += 2) {
+                const pump = new THREE.Mesh(new THREE.CylinderGeometry(0.65, 0.65, 2.2, 16), new THREE.MeshStandardMaterial({ color: 0xf59e0b, metalness: 0.6, roughness: 0.3 }));
+                pump.position.set(i * 2.2, 2.6, 0); pump.castShadow = true;
+                g.add(pump);
+            }
+            intakeSpinner = new THREE.Mesh(new THREE.BoxGeometry(1.8, 0.3, 4.5), steelMat);
+            intakeSpinner.position.set(0, 2.4, -2);
+            g.add(intakeSpinner);
+            // Steel Roof / Canopy (Cutaway)
+            const roofMat = new THREE.MeshStandardMaterial({ color: 0x475569, roughness: 0.5, metalness: 0.5 });
+            const roof = new THREE.Mesh(new THREE.BoxGeometry(10.8, 0.35, 8.8), roofMat);
+            roof.position.y = 4.6; roof.castShadow = true;
+            g.add(roof);
+            registerRoof('intake', roof);
+            // Pillars
+            [[-4.8, -3.8], [4.8, -3.8], [-4.8, 3.8], [4.8, 3.8]].forEach(p => {
+                const col = new THREE.Mesh(new THREE.CylinderGeometry(0.18, 0.18, 2.6, 8), darkMetalMat);
+                col.position.set(p[0], 3.3, p[1]); col.castShadow = true;
+                g.add(col);
+            });
+            addHitbox(g, 'intake', 11, 5.5, 9);
+        })();
+
+        // --- ZONE 2: Bể Sinh học Hiếu khí (Aeration Basin + Bubbles) ---
+        (function buildAeration() {
+            const g = createZoneGroup(ZONES[1]);
+            // Outer Tank Walls
+            const wallMat = concreteMat.clone();
+            const tank = new THREE.Mesh(new THREE.BoxGeometry(16, 3.4, 11), wallMat);
+            tank.position.y = 1.7; tank.castShadow = true; tank.receiveShadow = true;
+            g.add(tank);
+            // Water Surface
+            const water = new THREE.Mesh(
+                new THREE.BoxGeometry(14.8, 0.3, 9.8),
+                new THREE.MeshStandardMaterial({ color: 0x0e7490, roughness: 0.2, metalness: 0.2, transparent: true, opacity: 0.88 })
+            );
+            water.position.y = 3.3;
+            g.add(water);
+            // Divider Baffle
+            const baffle = new THREE.Mesh(new THREE.BoxGeometry(0.35, 3.2, 7.5), concreteMat);
+            baffle.position.set(0, 1.8, -0.5);
+            g.add(baffle);
+            // Safety Yellow Railings
+            const railMat = new THREE.MeshStandardMaterial({ color: 0xfacc15, roughness: 0.4, metalness: 0.4 });
+            const r1 = new THREE.Mesh(new THREE.BoxGeometry(16, 0.15, 0.15), railMat); r1.position.set(0, 4.1, 5.4); g.add(r1);
+            const r2 = new THREE.Mesh(new THREE.BoxGeometry(16, 0.15, 0.15), railMat); r2.position.set(0, 4.1, -5.4); g.add(r2);
+            // Walkway Bridge
+            const bridge = new THREE.Mesh(new THREE.BoxGeometry(16.4, 0.25, 1.6), darkMetalMat);
+            bridge.position.set(0, 3.6, 0); bridge.castShadow = true;
+            g.add(bridge);
+            // Aeration Diffuser Bubbles (Particle System)
+            const count = 280;
+            const geo = new THREE.BufferGeometry();
+            bubblePositions = new Float32Array(count * 3);
+            bubbleVelocities = new Float32Array(count);
+            for (let i = 0; i < count; i++) {
+                bubblePositions[i * 3] = (Math.random() - 0.5) * 14;
+                bubblePositions[i * 3 + 1] = 2.6 + Math.random() * 1.1;
+                bubblePositions[i * 3 + 2] = (Math.random() - 0.5) * 9;
+                bubbleVelocities[i] = 0.015 + Math.random() * 0.025;
+            }
+            geo.setAttribute('position', new THREE.BufferAttribute(bubblePositions, 3));
+            const mat = new THREE.PointsMaterial({ color: 0xe0f2fe, size: 0.28, transparent: true, opacity: 0.85 });
+            bubbleSystem = new THREE.Points(geo, mat);
+            g.add(bubbleSystem);
+            // Side Blower House
+            const blowerBox = new THREE.Mesh(new THREE.BoxGeometry(3.2, 2.6, 4), new THREE.MeshStandardMaterial({ color: 0x0284c7, roughness: 0.4, metalness: 0.3 }));
+            blowerBox.position.set(-9.6, 1.3, 0); blowerBox.castShadow = true;
+            g.add(blowerBox);
+            registerRoof('aeration', blowerBox);
+
+            addHitbox(g, 'aeration', 17, 5, 12);
+        })();
+
+        // --- ZONE 3: Bể Lắng Thứ cấp (Clarifier with Rotating Bridge) ---
+        (function buildClarifier() {
+            const g = createZoneGroup(ZONES[2]);
+            // Outer cylindrical tank
+            const tank = new THREE.Mesh(new THREE.CylinderGeometry(6.8, 6.8, 3.2, 36), concreteMat);
+            tank.position.y = 1.6; tank.castShadow = true; tank.receiveShadow = true;
+            g.add(tank);
+            // Clear turquoise water
+            const water = new THREE.Mesh(
+                new THREE.CylinderGeometry(6.2, 6.2, 0.2, 36),
+                new THREE.MeshStandardMaterial({ color: 0x14b8a6, roughness: 0.15, metalness: 0.3, transparent: true, opacity: 0.86 })
+            );
+            water.position.y = 3.15;
+            g.add(water);
+            // Center Stilling Well
+            const centerWell = new THREE.Mesh(new THREE.CylinderGeometry(1.3, 1.3, 3.6, 20), darkMetalMat);
+            centerWell.position.y = 1.8;
+            g.add(centerWell);
+            // Rotating Scraper Bridge
+            clarifierBridge = new THREE.Group();
+            clarifierBridge.position.y = 3.45;
+            const beam = new THREE.Mesh(new THREE.BoxGeometry(13.2, 0.35, 1.1), new THREE.MeshStandardMaterial({ color: 0x8b5cf6, metalness: 0.5, roughness: 0.3 }));
+            beam.castShadow = true;
+            clarifierBridge.add(beam);
+            const rail = new THREE.Mesh(new THREE.BoxGeometry(13.2, 0.12, 0.12), new THREE.MeshStandardMaterial({ color: 0xfacc15 }));
+            rail.position.set(0, 0.85, 0.5);
+            clarifierBridge.add(rail);
+            const rail2 = rail.clone(); rail2.position.z = -0.5;
+            clarifierBridge.add(rail2);
+            // Submerged scraper blade
+            const blade = new THREE.Mesh(new THREE.BoxGeometry(11.5, 0.5, 0.2), darkMetalMat);
+            blade.position.y = -0.8;
+            clarifierBridge.add(blade);
+            g.add(clarifierBridge);
+
+            addHitbox(g, 'clarifier', 14, 5, 14);
+        })();
+
+        // --- ZONE 4: Khử trùng UV & Clo ---
+        (function buildUV() {
+            const g = createZoneGroup(ZONES[3]);
+            // Base
+            const base = new THREE.Mesh(new THREE.BoxGeometry(10, 1.6, 9), concreteMat);
+            base.position.y = 0.8; base.castShadow = true; base.receiveShadow = true;
+            g.add(base);
+            // UV Channel glowing blue
+            uvLightGroup = new THREE.Group();
+            for (let i = -2; i <= 2; i++) {
+                const lamp = new THREE.Mesh(
+                    new THREE.CylinderGeometry(0.18, 0.18, 6.2, 12),
+                    new THREE.MeshStandardMaterial({ color: 0x3b82f6, emissive: 0x2563eb, emissiveIntensity: 2.2 })
+                );
+                lamp.rotation.z = Math.PI / 2;
+                lamp.position.set(0, 1.85, i * 0.9);
+                uvLightGroup.add(lamp);
+            }
+            const uvPointLight = new THREE.PointLight(0x3b82f6, 1.8, 12);
+            uvPointLight.position.set(0, 2.5, 0);
+            uvLightGroup.add(uvPointLight);
+            g.add(uvLightGroup);
+            // Chemical Chlorine Tank
+            const cloTank = new THREE.Mesh(new THREE.CylinderGeometry(1.1, 1.1, 3.2, 20), new THREE.MeshStandardMaterial({ color: 0xfef08a, roughness: 0.35 }));
+            cloTank.position.set(3.2, 3.2, -2.5); cloTank.castShadow = true;
+            g.add(cloTank);
+            // Glass & Steel Roof (Cutaway)
+            const roof = new THREE.Mesh(new THREE.BoxGeometry(10.4, 0.3, 9.4), glassMat.clone());
+            roof.position.y = 4.6;
+            g.add(roof);
+            registerRoof('uv', roof);
+            // Frame Pillars
+            [[-4.8, -4.3], [4.8, -4.3], [-4.8, 4.3], [4.8, 4.3]].forEach(p => {
+                const col = new THREE.Mesh(new THREE.BoxGeometry(0.3, 3.0, 0.3), darkMetalMat);
+                col.position.set(p[0], 3.1, p[1]); col.castShadow = true;
+                g.add(col);
+            });
+            addHitbox(g, 'uv', 11, 5.5, 10);
+        })();
+
+        // --- ZONE 5: Nhà Điều hành Trung tâm DCS ---
+        (function buildDCS() {
+            const g = createZoneGroup(ZONES[4]);
+            // Concrete Foundation
+            const base = new THREE.Mesh(new THREE.BoxGeometry(12, 0.8, 9), concreteMat);
+            base.position.y = 0.4; base.receiveShadow = true;
+            g.add(base);
+            // Back Wall & Sides
+            const wallMat = new THREE.MeshStandardMaterial({ color: 0xe2e8f0, roughness: 0.7 });
+            const backWall = new THREE.Mesh(new THREE.BoxGeometry(11.6, 5.6, 0.4), wallMat);
+            backWall.position.set(0, 3.6, -4.2); backWall.castShadow = true;
+            g.add(backWall);
+            const leftWall = new THREE.Mesh(new THREE.BoxGeometry(0.4, 5.6, 8.6), wallMat);
+            leftWall.position.set(-5.6, 3.6, 0); leftWall.castShadow = true;
+            g.add(leftWall);
+            // Inside DCS Control Desk
+            const desk = new THREE.Mesh(new THREE.BoxGeometry(6.4, 1.1, 1.6), darkMetalMat);
+            desk.position.set(0, 1.35, 1.0);
+            g.add(desk);
+            // Big Glowing SCADA LED Screen inside
+            dcsScreenMesh = new THREE.Mesh(
+                new THREE.BoxGeometry(7.2, 2.8, 0.25),
+                new THREE.MeshStandardMaterial({ color: 0x0ea5e9, emissive: 0x0284c7, emissiveIntensity: 1.5 })
+            );
+            dcsScreenMesh.position.set(0, 3.6, -3.7);
+            g.add(dcsScreenMesh);
+            // Glass Front Wall (Cutaway)
+            const frontGlass = new THREE.Mesh(new THREE.BoxGeometry(11.2, 5.4, 0.15), glassMat.clone());
+            frontGlass.position.set(0, 3.5, 4.2);
+            g.add(frontGlass);
+            registerRoof('dcs', frontGlass);
+            // Roof (Cutaway)
+            const roof = new THREE.Mesh(new THREE.BoxGeometry(12.6, 0.5, 9.6), new THREE.MeshStandardMaterial({ color: 0x1e293b, roughness: 0.4, metalness: 0.6 }));
+            roof.position.y = 6.5; roof.castShadow = true;
+            g.add(roof);
+            registerRoof('dcs', roof);
+
+            addHitbox(g, 'dcs', 13, 7.2, 10);
+        })();
+
+        // --- ZONE 6: Khu Xử lý Bùn & Máy ép bùn ---
+        (function buildSludge() {
+            const g = createZoneGroup(ZONES[5]);
+            // Tall Silo / Thickener
+            const silo = new THREE.Mesh(new THREE.CylinderGeometry(3.2, 3.2, 6.2, 24), new THREE.MeshStandardMaterial({ color: 0x94a3b8, metalness: 0.55, roughness: 0.35 }));
+            silo.position.set(-4.2, 3.1, 0); silo.castShadow = true;
+            g.add(silo);
+            // Silo Top Mixer
+            sludgeMixer = new THREE.Mesh(new THREE.BoxGeometry(4.2, 0.35, 0.5), new THREE.MeshStandardMaterial({ color: 0xd97706 }));
+            sludgeMixer.position.set(-4.2, 6.45, 0);
+            g.add(sludgeMixer);
+            // Dewatering Workshop Building
+            const hallBase = new THREE.Mesh(new THREE.BoxGeometry(9.5, 0.6, 8), concreteMat);
+            hallBase.position.set(3.2, 0.3, 0);
+            g.add(hallBase);
+            // Belt Press Machine Inside
+            const press = new THREE.Mesh(new THREE.BoxGeometry(5.2, 2.0, 2.8), new THREE.MeshStandardMaterial({ color: 0xd97706, roughness: 0.4, metalness: 0.5 }));
+            press.position.set(3.2, 1.6, 0); press.castShadow = true;
+            g.add(press);
+            // Workshop Roof (Cutaway)
+            const roof = new THREE.Mesh(new THREE.BoxGeometry(10, 0.4, 8.6), new THREE.MeshStandardMaterial({ color: 0x334155, roughness: 0.5 }));
+            roof.position.set(3.2, 4.8, 0); roof.castShadow = true;
+            g.add(roof);
+            registerRoof('sludge', roof);
+            // Pillars
+            [[ -1.4, -3.8], [7.8, -3.8], [-1.4, 3.8], [7.8, 3.8]].forEach(p => {
+                const col = new THREE.Mesh(new THREE.BoxGeometry(0.3, 4.2, 0.3), darkMetalMat);
+                col.position.set(p[0], 2.7, p[1]);
+                g.add(col);
+            });
+
+            addHitbox(g, 'sludge', 16, 7.2, 9);
+        })();
+
+        // --- ZONE 7: Trạm Biến áp & Phòng Điện ---
+        (function buildPower() {
+            const g = createZoneGroup(ZONES[6]);
+            const pad = new THREE.Mesh(new THREE.BoxGeometry(8.5, 0.5, 7.5), concreteMat);
+            pad.position.y = 0.25; pad.receiveShadow = true;
+            g.add(pad);
+            // Transformer Unit
+            const trafo = new THREE.Mesh(new THREE.BoxGeometry(3.6, 3.4, 2.8), new THREE.MeshStandardMaterial({ color: 0x475569, metalness: 0.7, roughness: 0.35 }));
+            trafo.position.set(-1.5, 2.2, 0); trafo.castShadow = true;
+            g.add(trafo);
+            // Warning Red Beacon
+            powerBeacon = new THREE.Mesh(new THREE.SphereGeometry(0.35, 16, 16), new THREE.MeshStandardMaterial({ color: 0xef4444, emissive: 0xef4444, emissiveIntensity: 2.0 }));
+            powerBeacon.position.set(-1.5, 4.4, 0);
+            g.add(powerBeacon);
+            // Electrical Switchgear Cabinet
+            const cab = new THREE.Mesh(new THREE.BoxGeometry(2.2, 3.6, 4.8), new THREE.MeshStandardMaterial({ color: 0x64748b, metalness: 0.5, roughness: 0.4 }));
+            cab.position.set(2.4, 2.3, 0); cab.castShadow = true;
+            g.add(cab);
+            registerRoof('power', cab);
+
+            addHitbox(g, 'power', 9.5, 5.2, 8.5);
+        })();
+
+        // --- ZONE 8: Bồn chứa Nước sạch Tái sử dụng ---
+        (function buildTreated() {
+            const g = createZoneGroup(ZONES[7]);
+            for (let i = -1; i <= 1; i += 2) {
+                const tank = new THREE.Mesh(new THREE.CylinderGeometry(3.2, 3.2, 6.4, 32), steelMat);
+                tank.position.set(i * 3.8, 3.2, 0); tank.castShadow = true; tank.receiveShadow = true;
+                g.add(tank);
+                // Blue water band
+                const band = new THREE.Mesh(new THREE.CylinderGeometry(3.24, 3.24, 0.8, 32), new THREE.MeshStandardMaterial({ color: 0x0ea5e9, emissive: 0x0284c7, emissiveIntensity: 0.4 }));
+                band.position.set(i * 3.8, 4.8, 0);
+                g.add(band);
+            }
+            addHitbox(g, 'treated', 14.5, 7, 8);
+        })();
+
+        // ==========================================
+        // 4. PIPING NETWORK & ANIMATED FLOW
+        // ==========================================
+        function createPipePath(points, colorHex, radius = 0.28) {
+            const curve = new THREE.CatmullRomCurve3(points.map(p => new THREE.Vector3(p[0], p[1], p[2])));
+            const tubeGeo = new THREE.TubeGeometry(curve, 32, radius, 10, false);
+            const tubeMat = new THREE.MeshStandardMaterial({ color: colorHex, roughness: 0.35, metalness: 0.5, transparent: true, opacity: 0.55 });
+            const tube = new THREE.Mesh(tubeGeo, tubeMat);
+            tube.castShadow = true;
+            scene.add(tube);
+
+            // Animated light particles moving along pipe
+            const pCount = 8;
+            for (let i = 0; i < pCount; i++) {
+                const pMesh = new THREE.Mesh(
+                    new THREE.SphereGeometry(radius * 0.85, 8, 8),
+                    new THREE.MeshBasicMaterial({ color: 0xffffff })
+                );
+                scene.add(pMesh);
+                flowParticles.push({
+                    mesh: pMesh,
+                    curve: curve,
+                    t: i / pCount,
+                    speed: 0.0045
+                });
+            }
+        }
+
+        // Raw Water: Intake -> Aeration (Brownish orange)
+        createPipePath([[-21, 1.5, -14], [-17, 1.5, -14], [-16, 2.2, -12]], 0xd97706);
+        // After Bio: Aeration -> Clarifier (Cyan)
+        createPipePath([[0, 2.4, -12], [5.5, 2.4, -12]], 0x06b6d4);
+        // Clarified: Clarifier -> UV (Teal/Blue)
+        createPipePath([[18.8, 2.2, -12], [23, 2.2, -12]], 0x3b82f6);
+        // Treated Water: UV -> Treated Tanks (Bright Blue)
+        createPipePath([[28, 1.8, -7.5], [28, 1.8, 2], [26, 2.0, 8.8]], 0x0ea5e9);
+        // Sludge Return: Clarifier -> Sludge Dewatering (Dark amber)
+        createPipePath([[12, 1.2, -5.2], [12, 1.2, 2], [4, 1.2, 2], [4, 1.8, 8.5]], 0xb45309, 0.24);
+        // Power Line: Power -> DCS
+        createPipePath([[-25, 1.2, 10], [-23.5, 1.2, 10]], 0xef4444, 0.16);
+
+        // ==========================================
+        // 5. FLOATING 3D LABELS & BOTTOM DOCK
+        // ==========================================
+        const labelsContainer = document.getElementById('labels-container');
+        const bottomDock = document.getElementById('bottom-dock');
+        const labelElements = {};
+
+        ZONES.forEach(z => {
+            // 3D Floating HTML Label
+            const el = document.createElement('div');
+            el.className = 'label-3d';
+            el.innerHTML = `
+                <div class="label-badge">
+                    <span class="label-num" style="background:${z.color}">${z.num}</span>
+                    <span>${z.short}</span>
+                    <span class="status-dot ${z.status === 'online' ? 'status-online' : 'status-warn'}"></span>
+                </div>
+            `;
+            el.addEventListener('click', (e) => {
+                e.stopPropagation();
+                selectZone(z.id);
+            });
+            labelsContainer.appendChild(el);
+            labelElements[z.id] = el;
+
+            // Bottom Dock Button
+            const btn = document.createElement('button');
+            btn.className = 'px-2.5 py-1.5 rounded-xl text-[11px] font-semibold text-slate-200 hover:bg-sky-500/30 border border-transparent hover:border-sky-400/40 transition flex items-center gap-1.5 whitespace-nowrap';
+            btn.innerHTML = `<span class="w-4 h-4 rounded-full text-[9px] font-mono-tech flex items-center justify-center text-slate-900 font-bold" style="background:${z.color}">${z.num}</span><span class="hidden md:inline">${z.short}</span>`;
+            btn.dataset.zoneId = z.id;
+            btn.addEventListener('click', () => selectZone(z.id));
+            bottomDock.appendChild(btn);
+        });
+
+        function updateFloatingLabels() {
+            if (!showLabels) {
+                labelsContainer.style.display = 'none';
+                return;
+            }
+            labelsContainer.style.display = 'block';
+            const tempV = new THREE.Vector3();
+            ZONES.forEach(z => {
+                const el = labelElements[z.id];
+                tempV.set(z.pos[0], z.pos[1] + 7.2, z.pos[2]);
+                tempV.project(camera);
+                const isBehind = tempV.z > 1;
+                if (isBehind) {
+                    el.style.opacity = '0';
+                    el.style.pointerEvents = 'none';
+                } else {
+                    const x = (tempV.x * 0.5 + 0.5) * window.innerWidth;
+                    const y = (-tempV.y * 0.5 + 0.5) * window.innerHeight;
+                    el.style.left = `${x}px`;
+                    el.style.top = `${y}px`;
+                    el.style.opacity = '1';
+                    el.style.pointerEvents = 'auto';
+                }
+                el.classList.toggle('active', activeZoneId === z.id);
+            });
+        }
+
+        // ==========================================
+        // 6. CAMERA TWEEN & CUTAWAY INSPECTION
+        // ==========================================
+        let camTween = null;
+
+        function startCameraTween(toPos, toTarget, duration = 900) {
+            camTween = {
+                startPos: camera.position.clone(),
+                endPos: new THREE.Vector3(toPos[0], toPos[1], toPos[2]),
+                startTarget: controls.target.clone(),
+                endTarget: new THREE.Vector3(toTarget[0], toTarget[1], toTarget[2]),
+                startTime: performance.now(),
+                duration: duration
+            };
+        }
+
+        function applyCutaway() {
+            // Reset all roofs
+            allShellMeshes.forEach(m => {
+                if (xrayMode) {
+                    m.material.transparent = true;
+                    m.material.opacity = 0.22;
+                } else {
+                    m.material.transparent = m.userData.origTransparent;
+                    m.material.opacity = m.userData.origOpacity;
+                }
+            });
+            // If inspecting a specific zone with cutaway enabled
+            if (activeZoneId && cutawayEnabled && roofMeshes[activeZoneId]) {
+                roofMeshes[activeZoneId].forEach(m => {
+                    m.material.transparent = true;
+                    m.material.opacity = 0.14;
+                });
+            }
+        }
+
+        function selectZone(zoneId) {
+            const z = ZONES.find(item => item.id === zoneId);
+            if (!z) return;
+            activeZoneId = zoneId;
+            startCameraTween(z.camPos, z.target, 850);
+            applyCutaway();
+
+            // Update UI
+            document.getElementById('inspect-banner').classList.remove('hidden');
+            document.getElementById('overview-section').classList.add('hidden');
+            document.getElementById('unit-detail-section').classList.remove('hidden');
+            document.getElementById('panel-title').textContent = `${z.num}. ${z.name}`;
+            document.getElementById('panel-badge').textContent = z.status === 'online' ? 'ONLINE' : 'CẢNH BÁO';
+            document.getElementById('panel-badge').className = `text-[10px] font-mono-tech px-2 py-0.5 rounded-full border ${z.status === 'online' ? 'bg-emerald-500/20 text-emerald-300 border-emerald-400/30' : 'bg-amber-500/20 text-amber-300 border-amber-400/30'}`;
+            document.getElementById('unit-desc').textContent = z.desc;
+
+            // Metrics
+            const metricsEl = document.getElementById('unit-metrics');
+            metricsEl.innerHTML = z.metrics.map(m => `
+                <div class="bg-slate-900/60 border border-slate-700/60 rounded-xl p-2">
+                    <div class="text-[9px] text-slate-400 uppercase">${m.label}</div>
+                    <div class="font-mono-tech text-xs font-bold text-sky-300 mt-0.5">${m.val}</div>
+                </div>
+            `).join('');
+
+            // Controls
+            const controlsEl = document.getElementById('unit-controls');
+            controlsEl.innerHTML = z.controls.map(c => `
+                <div class="flex items-center justify-between bg-slate-900/60 border border-slate-700/60 rounded-xl px-3 py-2">
+                    <span class="text-xs text-slate-200">${c.label}</span>
+                    <div class="dcs-toggle ${deviceState[c.id] ? 'on' : ''}" data-ctrl="${c.id}"></div>
+                </div>
+            `).join('');
+
+            controlsEl.querySelectorAll('.dcs-toggle').forEach(tgl => {
+                tgl.addEventListener('click', () => {
+                    const id = tgl.dataset.ctrl;
+                    deviceState[id] = !deviceState[id];
+                    tgl.classList.toggle('on', deviceState[id]);
+                    addLog(`${deviceState[id] ? 'BẬT' : 'TẮT'} thiết bị [${id}]`);
+                });
+            });
+
+            // Highlight bottom dock
+            document.querySelectorAll('#bottom-dock button').forEach(b => {
+                b.classList.toggle('bg-sky-500/30', b.dataset.zoneId === zoneId);
+                b.classList.toggle('border-sky-400/50', b.dataset.zoneId === zoneId);
+            });
+
+            addLog(`Đang kiểm tra phân khu: ${z.name}`);
+        }
+
+        function exitInspect() {
+            activeZoneId = null;
+            startCameraTween([OVERVIEW_CAM.pos.x, OVERVIEW_CAM.pos.y, OVERVIEW_CAM.pos.z], [0, 0, 0], 850);
+            applyCutaway();
+            document.getElementById('inspect-banner').classList.add('hidden');
+            document.getElementById('overview-section').classList.remove('hidden');
+            document.getElementById('unit-detail-section').classList.add('hidden');
+            document.getElementById('panel-title').textContent = 'Tổng quan Nhà máy';
+            document.getElementById('panel-badge').textContent = 'AUTO';
+            document.getElementById('panel-badge').className = 'text-[10px] font-mono-tech px-2 py-0.5 rounded-full bg-emerald-500/20 text-emerald-300 border border-emerald-400/30';
+            document.querySelectorAll('#bottom-dock button').forEach(b => {
+                b.classList.remove('bg-sky-500/30', 'border-sky-400/50');
+            });
+        }
+
+        function addLog(msg) {
+            const logEl = document.getElementById('dcs-log');
+            const now = new Date();
+            const t = now.toTimeString().slice(0, 8);
+            const row = document.createElement('div');
+            row.innerHTML = `<span class="text-slate-500">[${t}]</span> ${msg}`;
+            logEl.prepend(row);
+            if (logEl.children.length > 15) logEl.lastChild.remove();
+        }
+
+        // Raycasting for 3D clicking
+        const raycaster = new THREE.Raycaster();
+        const mouse = new THREE.Vector2();
+        let pointerDownPos = { x: 0, y: 0 };
+
+        renderer.domElement.addEventListener('pointerdown', (e) => {
+            pointerDownPos = { x: e.clientX, y: e.clientY };
+        });
+        renderer.domElement.addEventListener('pointerup', (e) => {
+            const dx = Math.abs(e.clientX - pointerDownPos.x);
+            const dy = Math.abs(e.clientY - pointerDownPos.y);
+            if (dx > 5 || dy > 5) return; // Dragging, not clicking
+
+            mouse.x = (e.clientX / window.innerWidth) * 2 - 1;
+            mouse.y = -(e.clientY / window.innerHeight) * 2 + 1;
+            raycaster.setFromCamera(mouse, camera);
+            const hits = raycaster.intersectObjects(zoneHitboxes, false);
+            if (hits.length > 0) {
+                selectZone(hits[0].object.userData.zoneId);
+            }
+        });
+
+        // UI Button Listeners
+        document.getElementById('btn-overview').addEventListener('click', exitInspect);
+        document.getElementById('btn-exit-inspect').addEventListener('click', exitInspect);
+        document.getElementById('btn-labels').addEventListener('click', () => {
+            showLabels = !showLabels;
+            updateFloatingLabels();
+        });
+        document.getElementById('btn-xray').addEventListener('click', (e) => {
+            xrayMode = !xrayMode;
+            e.currentTarget.classList.toggle('bg-sky-500/40', xrayMode);
+            applyCutaway();
+        });
+        document.getElementById('toggle-cutaway').addEventListener('click', (e) => {
+            cutawayEnabled = !cutawayEnabled;
+            e.currentTarget.classList.toggle('on', cutawayEnabled);
+            applyCutaway();
+        });
+        document.getElementById('btn-toggle-panel').addEventListener('click', () => {
+            document.getElementById('dcs-panel').classList.toggle('translate-x-[110%]');
+        });
+        window.addEventListener('keydown', (e) => {
+            if (e.key === 'Escape') exitInspect();
+        });
+
+        // ==========================================
+        // 7. REAL-TIME DCS DATA & TREND CHART
+        // ==========================================
+        const chartCanvas = document.getElementById('trend-chart');
+        const chartCtx = chartCanvas.getContext('2d');
+        const flowHistory = Array(24).fill(480);
+        const doHistory = Array(24).fill(2.4);
+
+        function drawTrendChart() {
+            const w = chartCanvas.width = chartCanvas.clientWidth * 2;
+            const h = chartCanvas.height = chartCanvas.clientHeight * 2;
+            chartCtx.clearRect(0, 0, w, h);
+
+            // Grid lines
+            chartCtx.strokeStyle = 'rgba(148,163,184,0.12)';
+            chartCtx.lineWidth = 1;
+            for (let i = 1; i < 4; i++) {
+                chartCtx.beginPath();
+                chartCtx.moveTo(0, (h / 4) * i);
+                chartCtx.lineTo(w, (h / 4) * i);
+                chartCtx.stroke();
+            }
+
+            // Flow line (Sky blue)
+            chartCtx.strokeStyle = '#38bdf8';
+            chartCtx.lineWidth = 3;
+            chartCtx.beginPath();
+            flowHistory.forEach((v, i) => {
+                const x = (i / (flowHistory.length - 1)) * w;
+                const y = h - ((v - 440) / 80) * h;
+                if (i === 0) chartCtx.moveTo(x, y); else chartCtx.lineTo(x, y);
+            });
+            chartCtx.stroke();
+
+            // DO line (Emerald)
+            chartCtx.strokeStyle = '#10b981';
+            chartCtx.lineWidth = 3;
+            chartCtx.beginPath();
+            doHistory.forEach((v, i) => {
+                const x = (i / (doHistory.length - 1)) * w;
+                const y = h - ((v - 1.5) / 2.0) * h;
+                if (i === 0) chartCtx.moveTo(x, y); else chartCtx.lineTo(x, y);
+            });
+            chartCtx.stroke();
+        }
+
+        setInterval(() => {
+            // Clock
+            document.getElementById('live-clock').textContent = new Date().toTimeString().slice(0, 8);
+            // Fluctuate KPIs
+            const flow = Math.round(470 + Math.random() * 26);
+            const doVal = (deviceState.aer_blower ? 2.3 + Math.random() * 0.35 : 0.8 + Math.random() * 0.2).toFixed(2);
+            const phVal = (7.05 + Math.random() * 0.18).toFixed(2);
+            const codVal = Math.round(31 + Math.random() * 6);
+            const tssVal = Math.round(10 + Math.random() * 4);
+            const pwrVal = (142 + Math.random() * 14).toFixed(1);
+
+            document.getElementById('kpi-flow').textContent = flow;
+            document.getElementById('kpi-do').textContent = doVal;
+            document.getElementById('kpi-ph').textContent = phVal;
+            document.getElementById('kpi-cod').textContent = codVal;
+            document.getElementById('kpi-tss').textContent = tssVal;
+            document.getElementById('kpi-power').textContent = pwrVal;
+
+            flowHistory.push(flow); flowHistory.shift();
+            doHistory.push(parseFloat(doVal)); doHistory.shift();
+            drawTrendChart();
+        }, 1200);
+
+        // ==========================================
+        // 8. MAIN ANIMATION LOOP
+        // ==========================================
+        function animate(time) {
+            requestAnimationFrame(animate);
+
+            // Camera Smooth Tween
+            if (camTween) {
+                const elapsed = time - camTween.startTime;
+                const progress = Math.min(elapsed / camTween.duration, 1);
+                const ease = 1 - Math.pow(1 - progress, 3); // cubic ease out
+                camera.position.lerpVectors(camTween.startPos, camTween.endPos, ease);
+                controls.target.lerpVectors(camTween.startTarget, camTween.endTarget, ease);
+                if (progress >= 1) camTween = null;
+            }
+
+            controls.update();
+
+            // Flow Particles along Pipes
+            flowParticles.forEach(p => {
+                p.t = (p.t + p.speed) % 1;
+                const pos = p.curve.getPointAt(p.t);
+                p.mesh.position.copy(pos);
+            });
+
+            // Aeration Bubbles (controlled by aer_blower)
+            if (bubbleSystem) {
+                bubbleSystem.visible = deviceState.aer_blower;
+                if (deviceState.aer_blower) {
+                    const arr = bubbleSystem.geometry.attributes.position.array;
+                    for (let i = 0; i < arr.length / 3; i++) {
+                        arr[i * 3 + 1] += bubbleVelocities[i];
+                        if (arr[i * 3 + 1] > 3.95) arr[i * 3 + 1] = 2.6;
+                    }
+                    bubbleSystem.geometry.attributes.position.needsUpdate = true;
+                }
+            }
+
+            // Clarifier Bridge Rotation
+            if (clarifierBridge && deviceState.clar_bridge) {
+                clarifierBridge.rotation.y += 0.0045;
+            }
+
+            // Intake Screen Spinner
+            if (intakeSpinner && deviceState.intake_screen) {
+                intakeSpinner.rotation.x += 0.03;
+            }
+
+            // Sludge Mixer
+            if (sludgeMixer && deviceState.sludge_stir) {
+                sludgeMixer.rotation.y += 0.015;
+            }
+
+            // UV Lamps Glow Toggle
+            if (uvLightGroup) {
+                uvLightGroup.visible = deviceState.uv_lamps;
+            }
+
+            // DCS Screen Toggle
+            if (dcsScreenMesh) {
+                dcsScreenMesh.material.emissiveIntensity = deviceState.dcs_screens ? 1.5 : 0.05;
+            }
+
+            // Power Beacon Blink
+            if (powerBeacon) {
+                const blink = deviceState.pwr_lights ? (Math.sin(time * 0.006) > 0 ? 2.2 : 0.3) : 0.05;
+                powerBeacon.material.emissiveIntensity = blink;
+            }
+
+            updateFloatingLabels();
+            renderer.render(scene, camera);
+        }
+
+        // Responsive Resize
+        window.addEventListener('resize', () => {
+            camera.aspect = window.innerWidth / window.innerHeight;
+            camera.updateProjectionMatrix();
+            renderer.setSize(window.innerWidth, window.innerHeight);
+            drawTrendChart();
+        });
+
+        // Start on Window Load
+        window.onload = function () {
+            drawTrendChart();
+            requestAnimationFrame(animate);
+            setTimeout(() => {
+                const ls = document.getElementById('loading-screen');
+                ls.style.opacity = '0';
+                setTimeout(() => ls.remove(), 600);
+            }, 600);
+        };
+    </script>
+</body>
+</html>
